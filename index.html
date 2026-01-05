@@ -1,0 +1,397 @@
+state: {
+                currentUser: null
+            },
+
+            // --- INICIALIZACIÓN ---
+            init: async function() {
+                try {
+                    await DB.init();
+                    await this.checkAndSeedData();
+                    
+                    // Verificar sesión guardada
+                    const savedUser = localStorage.getItem('flowUser');
+                    if (savedUser) {
+                        this.state.currentUser = JSON.parse(savedUser);
+                        this.updateNav(true);
+                    } else {
+                        this.updateNav(false);
+                    }
+
+                    // Cargar vista inicial (Landing)
+                    this.navigate('landing');
+                    this.utils.showToast('Flow Andino listo 🚀', 'success');
+
+                } catch (error) {
+                    console.error("Error iniciando:", error);
+                    this.utils.showToast('Error al iniciar la base de datos', 'error');
+                }
+            },
+
+            // --- DATOS SEMILLA (Para demo) ---
+            checkAndSeedData: async function() {
+                const users = await DB.getAll('users');
+                if (users.length === 0) {
+                    // Crear Admin por defecto
+                    await DB.put('users', { username: 'admin', password: '123', role: 'admin', phone: '000000000', address: 'Oficina Central' });
+                    // Crear Vendedor demo
+                    await DB.put('users', { username: 'vendedor', password: '123', role: 'seller', phone: '76453210', address: 'Zona Sur, La Paz' });
+                    console.log("Usuarios semilla creados");
+                }
+
+                const products = await DB.getAll('products');
+                if (products.length === 0) {
+                    // Crear productos demo
+                    const demoProducts = [
+                        { userId: 2, name: 'Chompa de Alpaca', dept: 'La Paz', cat: 'Chompas', price: 350, img: 'https://picsum.photos/seed/chompa/300/300' },
+                        { userId: 2, name: 'Blusa Floral', dept: 'Santa Cruz', cat: 'Blusas', price: 120, img: 'https://picsum.photos/seed/blusa/300/300' },
+                        { userId: 2, name: 'Pantalón Vaquero', dept: 'Cochabamba', cat: 'Pantalones', price: 180, img: 'https://picsum.photos/seed/pantalon/300/300' },
+                        { userId: 2, name: 'Vestido de Noche', dept: 'La Paz', cat: 'Vestidos', price: 450, img: 'https://picsum.photos/seed/vestido/300/300' },
+                        { userId: 2, name: 'Polera Oversize', dept: 'Oruro', cat: 'Poleras', price: 90, img: 'https://picsum.photos/seed/polera/300/300' }
+                    ];
+                    for (const p of demoProducts) await DB.put('products', p);
+                    console.log("Productos semilla creados");
+                }
+            },
+
+            // --- NAVEGACIÓN ---
+            navigate: function(viewId) {
+                // Ocultar todas las secciones
+                document.querySelectorAll('.view-section').forEach(el => el.classList.remove('active'));
+                
+                // Mostrar la seleccionada
+                const target = document.getElementById(viewId + '-view');
+                if (target) target.classList.add('active');
+
+                // Lógica específica por vista
+                if (viewId === 'shop') this.products.renderShop();
+                if (viewId === 'dashboard') {
+                    if (!this.state.currentUser) {
+                        this.navigate('login');
+                        this.utils.showToast('Debes iniciar sesión', 'error');
+                    } else {
+                        this.auth.renderProfile();
+                        this.products.renderDashboard();
+                        if(this.state.currentUser.role === 'admin') this.admin.renderList();
+                    }
+                }
+                
+                window.scrollTo(0, 0);
+            },
+
+            updateNav: function(isLoggedIn) {
+                document.getElementById('nav-login').style.display = isLoggedIn ? 'none' : 'block';
+                document.getElementById('nav-logout').style.display = isLoggedIn ? 'block' : 'none';
+                document.getElementById('nav-dashboard').style.display = isLoggedIn ? 'block' : 'none';
+            },
+
+            // --- MÓDULO DE UTILIDADES ---
+            utils: {
+                showToast: function(msg, type = 'success') {
+                    const toast = document.getElementById('toast');
+                    toast.textContent = msg;
+                    toast.className = `toast show ${type}`;
+                    setTimeout(() => { toast.className = 'toast'; }, 3000);
+                },
+                formatMoney: function(amount) {
+                    return parseFloat(amount).toLocaleString('es-BO', { style: 'currency', currency: 'BOB' });
+                }
+            },
+
+            // --- MÓDULO DE AUTENTICACIÓN ---
+            auth: {
+                login: async function() {
+                    const u = document.getElementById('login-user').value;
+                    const p = document.getElementById('login-pass').value;
+
+                    if (!u || !p) return app.utils.showToast('Completa los campos', 'error');
+
+                    const users = await DB.getAll('users');
+                    const user = users.find(x => x.username === u && x.password === p);
+
+                    if (user) {
+                        app.state.currentUser = user;
+                        localStorage.setItem('flowUser', JSON.stringify(user));
+                        app.updateNav(true);
+                        app.navigate('dashboard');
+                        app.utils.showToast(`Bienvenido, ${user.username}`, 'success');
+                    } else {
+                        app.utils.showToast('Credenciales incorrectas', 'error');
+                    }
+                },
+
+                logout: function() {
+                    app.state.currentUser = null;
+                    localStorage.removeItem('flowUser');
+                    app.updateNav(false);
+                    app.navigate('landing');
+                    app.utils.showToast('Sesión cerrada', 'success');
+                },
+
+                renderProfile: function() {
+                    const u = app.state.currentUser;
+                    if (u.role === 'seller') {
+                        document.getElementById('profile-panel').style.display = 'block';
+                        document.getElementById('admin-panel').style.display = 'none';
+                        document.getElementById('profile-phone').value = u.phone || '';
+                        document.getElementById('profile-address').value = u.address || '';
+                    } else if (u.role === 'admin') {
+                        document.getElementById('profile-panel').style.display = 'none';
+                        document.getElementById('admin-panel').style.display = 'block';
+                    }
+                },
+
+                updateProfile: async function() {
+                    const u = app.state.currentUser;
+                    u.phone = document.getElementById('profile-phone').value;
+                    u.address = document.getElementById('profile-address').value;
+                    
+                    await DB.put('users', u);
+                    localStorage.setItem('flowUser', JSON.stringify(u));
+                    app.utils.showToast('Perfil actualizado', 'success');
+                },
+
+                updatePassword: async function() {
+                    const current = document.getElementById('pass-current').value;
+                    const newP = document.getElementById('pass-new').value;
+                    
+                    if (current !== app.state.currentUser.password) {
+                        return app.utils.showToast('Contraseña actual incorrecta', 'error');
+                    }
+                    
+                    app.state.currentUser.password = newP;
+                    await DB.put('users', app.state.currentUser);
+                    localStorage.setItem('flowUser', JSON.stringify(app.state.currentUser));
+                    app.utils.showToast('Contraseña cambiada', 'success');
+                    document.getElementById('pass-current').value = '';
+                    document.getElementById('pass-new').value = '';
+                }
+            },
+
+            // --- MÓDULO DE PRODUCTOS ---
+            products: {
+                renderShop: async function() {
+                    const container = document.getElementById('shop-container');
+                    const filterDept = document.getElementById('filter-dept').value;
+                    const filterCat = document.getElementById('filter-cat').value;
+                    
+                    container.innerHTML = '<p style="grid-column: 1/-1; text-align:center;">Cargando...</p>';
+
+                    let products = await DB.getAll('products');
+                    const users = await DB.getAll('users');
+
+                    // Filtrado
+                    products = products.filter(p => {
+                        const matchDept = filterDept === 'Todos' || p.dept === filterDept;
+                        const matchCat = filterCat === 'Todos' || p.cat === filterCat;
+                        return matchDept && matchCat;
+                    });
+
+                    container.innerHTML = '';
+
+                    if (products.length === 0) {
+                        container.innerHTML = '<p style="grid-column: 1/-1; text-align:center;">No hay productos con estos filtros.</p>';
+                        return;
+                    }
+
+                    products.forEach(p => {
+                        const seller = users.find(u => u.id === p.userId) || { phone: 'N/A', address: 'Desconocido' };
+                        
+                        // Usar imagen Base64 si existe, sino placeholder
+                        const imgSrc = p.img && p.img.startsWith('data') ? p.img : (p.img || `https://picsum.photos/seed/${p.id}/300/300`);
+
+                        const card = document.createElement('div');
+                        card.className = 'product-card';
+                        card.innerHTML = `
+                            <img src="${imgSrc}" class="product-img" alt="${p.name}">
+                            <div class="product-info">
+                                <div class="product-badges">
+                                    <span class="badge dept">${p.dept}</span>
+                                    <span class="badge cat">${p.cat}</span>
+                                </div>
+                                <div class="product-title">${p.name}</div>
+                                <div class="product-price">${app.utils.formatMoney(p.price)}</div>
+                                <div class="contact-info-box" id="contact-${p.id}">
+                                    <strong>Vendedor:</strong><br>
+                                    📞 ${seller.phone}<br>
+                                    📍 ${seller.address}
+                                    <br><br>
+                                    <a href="https://wa.me/591${seller.phone}" target="_blank" style="color:green; font-weight:bold;">Abrir WhatsApp</a>
+                                </div>
+                                <button class="btn-contact-seller" onclick="app.products.toggleContact(${p.id})">
+                                    <span>📩 Contactar Vendedor</span>
+                                </button>
+                            </div>
+                        `;
+                        container.appendChild(card);
+                    });
+                },
+
+                toggleContact: function(id) {
+                    const box = document.getElementById(`contact-${id}`);
+                    if (box.style.display === 'block') {
+                        box.style.display = 'none';
+                    } else {
+                        box.style.display = 'block';
+                        box.classList.add('show');
+                    }
+                },
+
+                renderDashboard: async function() {
+                    const tbody = document.getElementById('my-products-body');
+                    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;">Cargando...</td></tr>';
+
+                    const allProducts = await DB.getAll('products');
+                    const myProducts = allProducts.filter(p => p.userId === app.state.currentUser.id);
+
+                    tbody.innerHTML = '';
+                    
+                    if (myProducts.length === 0) {
+                        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;">No has publicado productos.</td></tr>';
+                        return;
+                    }
+
+                    myProducts.forEach(p => {
+                        const imgSrc = p.img && p.img.startsWith('data') ? p.img : (p.img || `https://picsum.photos/seed/${p.id}/100/100`);
+                        
+                        const tr = document.createElement('tr');
+                        tr.innerHTML = `
+                            <td><img src="${imgSrc}" style="width:50px; height:50px; object-fit:cover; border-radius:4px;"></td>
+                            <td>
+                                <strong>${p.name}</strong><br>
+                                <small>${p.dept} - ${p.cat}</small>
+                            </td>
+                            <td>${app.utils.formatMoney(p.price)}</td>
+                            <td>
+                                <button class="btn-edit" onclick="app.products.edit(${p.id})">✏️</button>
+                                <button class="btn-delete" onclick="app.products.delete(${p.id})">🗑️</button>
+                            </td>
+                        `;
+                        tbody.appendChild(tr);
+                    });
+                },
+
+                openModal: function(mode = 'create') {
+                    const modal = document.getElementById('product-modal');
+                    modal.classList.add('active');
+                    if (mode === 'create') {
+                        document.querySelector('#product-modal h3').textContent = 'Agregar Ropa';
+                        document.getElementById('prod-id').value = '';
+                        document.getElementById('prod-name').value = '';
+                        document.getElementById('prod-price').value = '';
+                        document.getElementById('prod-img-data').value = '';
+                        document.getElementById('img-preview').style.display = 'none';
+                    }
+                },
+
+                closeModal: function() {
+                    document.getElementById('product-modal').classList.remove('active');
+                },
+
+                handleImageUpload: function(input) {
+                    if (input.files && input.files[0]) {
+                        const reader = new FileReader();
+                        reader.onload = function(e) {
+                            const preview = document.getElementById('img-preview');
+                            preview.src = e.target.result;
+                            preview.style.display = 'block';
+                            document.getElementById('prod-img-data').value = e.target.result;
+                        }
+                        reader.readAsDataURL(input.files[0]);
+                    }
+                },
+
+                save: async function() {
+                    const id = document.getElementById('prod-id').value;
+                    const name = document.getElementById('prod-name').value;
+                    const price = parseFloat(document.getElementById('prod-price').value);
+                    const dept = document.getElementById('prod-dept').value;
+                    const cat = document.getElementById('prod-cat').value;
+                    const imgData = document.getElementById('prod-img-data').value;
+
+                    if (!name || isNaN(price)) {
+                        return app.utils.showToast('Nombre y Precio son obligatorios', 'error');
+                    }
+
+                    const product = {
+                        id: id ? parseInt(id) : Date.now(), // Si no hay ID, usar timestamp
+                        userId: app.state.currentUser.id,
+                        name, price, dept, cat,
+                        img: imgData || `https://picsum.photos/seed/${Date.now()}/300/300`
+                    };
+
+                    await DB.put('products', product);
+                    this.closeModal();
+                    this.renderDashboard();
+                    app.utils.showToast('Producto guardado', 'success');
+                },
+
+                edit: async function(id) {
+                    const products = await DB.getAll('products');
+                    const p = products.find(x => x.id === id);
+                    if (!p) return;
+
+                    this.openModal('edit');
+                    document.querySelector('#product-modal h3').textContent = 'Editar Ropa';
+                    document.getElementById('prod-id').value = p.id;
+                    document.getElementById('prod-name').value = p.name;
+                    document.getElementById('prod-price').value = p.price;
+                    document.getElementById('prod-dept').value = p.dept;
+                    document.getElementById('prod-cat').value = p.cat;
+                    document.getElementById('prod-img-data').value = p.img;
+                    
+                    const preview = document.getElementById('img-preview');
+                    if (p.img) {
+                        preview.src = p.img;
+                        preview.style.display = 'block';
+                    }
+                },
+
+                delete: async function(id) {
+                    if (confirm('¿Seguro que deseas eliminar este producto?')) {
+                        await DB.delete('products', id);
+                        this.renderDashboard();
+                        app.utils.showToast('Producto eliminado', 'success');
+                    }
+                }
+            },
+
+            // --- MÓDULO DE ADMIN ---
+            admin: {
+                renderList: async function() {
+                    const list = document.getElementById('sellers-list-ul');
+                    list.innerHTML = '';
+                    const users = await DB.getAll('users');
+                    users.forEach(u => {
+                        if (u.role === 'seller') {
+                            const li = document.createElement('li');
+                            li.style.padding = '5px 0';
+                            li.style.borderBottom = '1px solid #eee';
+                            li.innerHTML = `<b>${u.username}</b> (${u.phone || 'Sin tel'})`;
+                            list.appendChild(li);
+                        }
+                    });
+                },
+
+                createSeller: async function() {
+                    const u = document.getElementById('new-seller-user').value;
+                    const p = document.getElementById('new-seller-pass').value;
+
+                    if (!u || !p) return app.utils.showToast('Llena todos los campos', 'error');
+
+                    await DB.put('users', { username: u, password: p, role: 'seller', phone: '', address: '' });
+                    app.utils.showToast('Vendedor creado', 'success');
+                    this.renderList();
+                    document.getElementById('new-seller-user').value = '';
+                    document.getElementById('new-seller-pass').value = '';
+                }
+            }
+        };
+
+        // Iniciar aplicación al cargar el DOM
+        window.addEventListener('DOMContentLoaded', () => {
+            app.init();
+        });
+
+    </script>
+</body>
+</html>
